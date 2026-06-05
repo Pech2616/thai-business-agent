@@ -1,0 +1,61 @@
+name: Thai Business Daily Research
+
+on:
+  schedule:
+    # 08:00 Bangkok time = 01:00 UTC (UTC+7)
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+    inputs:
+      topic_override:
+        description: 'Optional topic override (leave blank for default)'
+        required: false
+        default: ''
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: write   # needed to commit the report back to the repo
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run research agent
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SERPER_API_KEY:    ${{ secrets.SERPER_API_KEY }}
+          TOPIC_OVERRIDE:    ${{ github.event.inputs.topic_override }}
+        run: python thai_business_agent.py --run --github-actions
+
+      - name: Commit report to repo
+        run: |
+          git config user.name  "Thai Business Bot"
+          git config user.email "bot@github-actions"
+          git add reports/
+          git add .seen_urls.json || true
+          git diff --staged --quiet || git commit -m "report: $(date -u +'%Y-%m-%d')"
+          git push
+
+      - name: Send Line Notify
+        if: env.LINE_NOTIFY_TOKEN != ''
+        env:
+          LINE_NOTIFY_TOKEN: ${{ secrets.LINE_NOTIFY_TOKEN }}
+        run: python notify.py --channel line
+
+      - name: Send Slack notification
+        if: env.SLACK_WEBHOOK_URL != ''
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: python notify.py --channel slack
